@@ -6,6 +6,35 @@ All notable changes to this plugin are recorded here. The format follows
 
 ---
 
+## [0.5.4] — 2026-12-14
+
+Works again on DSH 0.3.0-rc.1, where every web route is authenticated by default.
+
+### Fixed
+
+- **The tray engine switch sat at “检测中…” forever after the 0.3.0-rc.1 upgrade.**
+  0.3.0 made `webServer.register` default to `auth: 'required'`, and started handing the
+  desktop Host an `authenticationCookie` that is synthesized in the main process and never
+  reaches the renderer. The plugin registered `/gpt-sovits/api` and `/gpt-sovits/audio`
+  without saying otherwise, so the tray — which asks from the Electron main process and has
+  no cookie to present — received a bare `401 unauthorized`. The probe reported it as
+  `Unexpected token 'u', "unauthorized" is not valid JSON` and the status row had nothing to
+  show. Both routes now declare `auth: 'anonymous'` and keep the existing `guardLoopback`
+  check, which still refuses callers that are not on this machine. The panel inside the app
+  was never affected: the renderer carries the cookie automatically.
+
+### Notes
+
+- `auth` has existed on the route registration since v0.2.2-rc.2, so this build still runs
+  on 0.2.2-rc.5 and later — the declaration is not a 0.3.0-only branch.
+
+### Tests
+
+- `node --check lib/index.js`.
+- On 0.3.0-rc.1 after a restart: `GET /gpt-sovits/api?action=health` → `200`
+  `{"ok":true,"running":true,…}` (was `401 unauthorized`); `include:gpt-sovits` stays
+  `active`; the tray reports 已启用 and the action row still starts and stops the engine.
+
 ## [0.5.3] — 2026-11-20
 
 Reopening the reader tab picks the playback back up.
