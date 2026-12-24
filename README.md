@@ -1,8 +1,8 @@
 # dsh-gpt-sovits
 
-[![version](https://img.shields.io/badge/version-v0.5.4-blue)](./CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-v0.5.5-blue)](./CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
-![platform](https://img.shields.io/badge/platform-Windows%20%7C%20DSH%20desktop-lightgrey)
+![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20DSH%20desktop-lightgrey)
 
 **中文** · [English](#english)
 
@@ -42,14 +42,14 @@ dsh plugin --profile desktop add github:ZIye1208/dsh-gpt-sovits
 | **音色预设** | 名称 + 参考音频 + 参考文本 + 参考语言，可增删、可设默认；成对权重未变时**跳过切换**，免得每次朗读都重载模型 |
 | **只读该读的** | 代码块整块略过、URL/路径/哈希/长标识符替换成"链接/路径/编号/长代码"、表格不念分隔线、反引号里的符号念名字 |
 | **设置面板** | 设置 → 语音朗读（GPT-SoVITS）。含运行状况、**内嵌引擎控制台**（stdout/stderr + 启动器判定 + 生成记录）、引擎地址、音色、语速、采样步数、音量、试听。保存即生效 |
-| **托盘菜单启停** | 托盘图标右键菜单里有 `GPT-SoVITS已启用` / `GPT-SoVITS已停用`（绿/红圆点）与 `启动` / `停止` 两行。点状态行立即探测，点动作行直接启停，1.5 秒后自动复核。与设置页同一个宿主接口，**关掉浏览器窗口也能用** |
+| **托盘菜单启停** | 托盘图标右键菜单里有 `GPT-SoVITS已启用` / `GPT-SoVITS已停用`（绿/红圆点）与 `启动` / `停止` 两行。点状态行立即探测，点动作行直接启停，1.5 秒后自动复核。与设置页同一个宿主接口，**关掉浏览器窗口也能用**；**Windows 与 Linux** 的托盘均支持 |
 | **只监听本机** | 所有路由拒绝非 loopback 来源，写接口额外校验同源 |
 
 ---
 
 ## 相对上游的改动
 
-从上游 **v0.3.3** 起，这个 fork 发了 7 个版本。下面只列可感知的行为变化；每一条都在本机实测复现过，**不是对上游代码质量的评价**——同一个包换个环境跑，踩到的就是这些。完整明细见 [CHANGELOG](./CHANGELOG.md)。
+从上游 **v0.3.3** 起，这个 fork 发了 13 个版本。下面只列可感知的行为变化；每一条都在本机实测复现过，**不是对上游代码质量的评价**——同一个包换个环境跑，踩到的就是这些。完整明细见 [CHANGELOG](./CHANGELOG.md)。
 
 | 版本 | 主题 | 改了什么 |
 |---|---|---|
@@ -65,6 +65,7 @@ dsh plugin --profile desktop add github:ZIye1208/dsh-gpt-sovits
 | **0.5.2** | 清空真正清空 | 「清空」原来只清界面和内存，`localStorage` 里的整篇文档没删，下次打开又被捞回来。现在清空会停播放、清内存并删缓存；编辑后失焦即保存、导入文件即落盘、换编码即保存。selfcheck 五条过时断言一并修正，62/62 全过 |
 | **0.5.3** | 重开面板接回播放 | 朗读中点 tab 的 × 再打开，原来界面显示空闲、声音还在播。根因是认领判据拿「当前块文本」比整篇、又误用 busy 字段（它只表示正在合成，出声时是 false）。改用 sticky + 实时进度，重开后停止按钮、第 i / m 块与当前块高亮一并恢复 |
 | **0.5.4** | 适配 DSH 0.3.0 | DSH 0.3.0-rc.1 把 Web 路由默认收紧成必须鉴权，而托盘是从 Electron 主进程发起的请求、拿不到渲染进程那份 cookie，于是每次都 401，状态永远卡在「检测中…」。两条路由（`/api`、`/audio`）显式声明 `auth: 'anonymous'`，保留原有的本机校验；`auth` 字段自 0.2.2-rc.2 就有，旧版照跑 |
+| **0.5.5** | 适配 DSH 0.4.0 + Linux 托盘 | DSH 0.4.0-alpha.1 把托盘构造包进 `const createDesktopTray = ...` 工厂，旧的 `if (process.platform === "win32") try {` 锚点会失配。补丁先试旧锚点（0.3.x 原样），否则在 `new DesktopTray({` 的 options 对象里插入 `host: () => hostUrl,`、用删除不显著空白的方式等长抵消，字符串/注释不动、不粘合词或运算符。同时放开平台门，Linux 桌面端的托盘也用同一套右键项 |
 
 这些改动没有回流上游。若上游恢复维护，这份 diff 可以按版本逐个挑回去。
 
@@ -136,7 +137,7 @@ node scripts/integration.mjs    # 真实引擎集成测试，16 项（需引擎�
 | 最新版 | 仓库首页 → **Code** → Download ZIP |
 | **某个发行版** | **[Releases](https://github.com/ZIye1208/dsh-gpt-sovits/releases) 页** → 选版本 → `Source code (zip)` |
 | 任意历史提交 | `git clone` 后 `git checkout <提交哈希>` |
-| 安装指定版本 | `dsh plugin --profile desktop add github:ZIye1208/dsh-gpt-sovits#v0.5.4` |
+| 安装指定版本 | `dsh plugin --profile desktop add github:ZIye1208/dsh-gpt-sovits#v0.5.5` |
 
 | 版本 | 说明 |
 |---|---|
@@ -163,6 +164,7 @@ node scripts/integration.mjs    # 真实引擎集成测试，16 项（需引擎�
 | `v0.5.2` | **清空真正清空**：清空删缓存、编辑失焦保存、导入即落盘；selfcheck 修到 62/62 |
 | `v0.5.3` | **重开面板接回播放**：关掉朗读 tab 再打开，停止按钮、进度与当前块高亮直接恢复 |
 | `v0.5.4` | **适配 DSH 0.3.0-rc.1**：Web 路由显式声明匿名访问，托盘状态恢复；应用内面板本来就不受影响 |
+| `v0.5.5` | **适配 DSH 0.4.0 + Linux 托盘**：补丁兼容 `createDesktopTray` 工厂结构与旧 `try` 块两种产物，等长插入 `host: () => hostUrl`；Linux 桌面端同样显示启停两行 |
 
 版本变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
 

@@ -6,6 +6,42 @@ All notable changes to this plugin are recorded here. The format follows
 
 ---
 
+## [0.5.5] — 2026-12-24
+
+Keeps the tray engine switch on the new desktop shell and adds it on Linux.
+
+### Changed
+
+- **The tray patch now matches the 0.4.0 desktop tray construction.** DSH 0.4.0-alpha.1
+  moved the tray creation into `const createDesktopTray = (): void => { ... }` in
+  `apps/desktop/src/main.ts`: the call is `tray = new DesktopTray({...})` wrapped in
+  `try`/`catch` inside a factory, and the factory is called when
+  `process.platform === 'win32' || (process.platform === 'linux' && ...)`. The old
+  `if (process.platform === "win32") try {` anchor is gone, so the previous patch would
+  have failed to install. `buildPatchedMain` keeps the old exact replacement when that
+  anchor is present (0.3.x is untouched); otherwise it locates the `new DesktopTray({`
+  options object, adds `host: () => hostUrl,`, and reclaims the same number of bytes by
+  dropping insignificant whitespace only (never touching strings or comments, never
+  gluing words or operators). If neither shape exists it throws
+  `anchor missing (tray construction: ...)`.
+- **Linux tray.** `ensureTrayPatch()` and `armTraySwitch()` now accept `linux` as well as
+  `win32`. The asar lookup also checks the desktop package sitting next to the
+  executable (`<exe dir>/resources/app.asar`) and the standard Linux install locations.
+
+### Tests
+
+- `node --check lib/tray-patch.mjs`, `lib/index.js`, `lib/tray-ext.mjs`.
+- Probe `probe-tray.mjs` 17/17: legacy 0.3.x spot still matches (equal length, marker,
+  `host: () => hostUrl`, extension loader present); a synthetic 0.4.0
+  `createDesktopTray` factory matches (equal length, marker, host getter, factory kept);
+  a removed anchor reports `anchor missing (tray construction: ...)`; already-patched
+  input is a no-op.
+- The patched `DesktopTray` class and `createDesktopTray` factory both compile with
+  `new Function`. The whole `lib/main.js` cannot be passed to `node --check` — the real
+  production file starts with `\n}\nimport ...` — so the check is on extracted classes.
+- Not verified against a real DSH 0.4.0-alpha.1 or any Linux desktop install; the 0.4.0
+  shape is tested with a synthetic JavaScript fixture built from the tag's `main.ts`.
+
 ## [0.5.4] — 2026-12-14
 
 Works again on DSH 0.3.0-rc.1, where every web route is authenticated by default.
