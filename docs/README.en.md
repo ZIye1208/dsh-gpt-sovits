@@ -775,7 +775,7 @@ while (ahead is not empty):
 |---|---|
 | `CLAIMED` (module-level Set) | A reply **belongs to the queue** until the queue has finished it |
 | `lastRead` (localStorage) | The "already read" mark, **surviving page refreshes and session switches** |
-| `selectLatestState` | One hook call returning the **primitive** `"<id>\|<0/1>"` — an object selector is a fresh identity every render and defeats the store's change comparison |
+| `selectLatestState` | One hook call returning the **primitive** `"<id>\|<0/1>\|<messageId>"` — `<id>` is the node identity stable from streaming to settlement, and `<messageId>` is present only after settlement; an object selector is a fresh identity every render and defeats the store's change comparison |
 | `turnCount` | `snapshot.timeline.turnOrder.length`, which is what the shell itself reasons about turns with |
 
 **Every hook runs unconditionally, before any early return** — breaking the rules of hooks makes React throw and the error boundary unmount the component silently, which is the real reason the button once did not exist at all.

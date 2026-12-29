@@ -832,7 +832,7 @@ while (ahead 非空):
 |---|---|
 | `CLAIMED`（模块级 Set） | 一条回复**归队列所有**，直到队列念完才释放 |
 | `lastRead`（localStorage） | "上次已读"标记，**刷新页面、切换会话都不重读** |
-| `selectLatestState` | 单次 hook 返回 `"<id>|<0/1>"` **原始字符串** —— 对象选择器每次渲染都是新身份，会破坏 store 的变更比较 |
+| `selectLatestState` | 单次 hook 返回 `"<id>|<0/1>|<messageId>"` **原始字符串** —— `<id>` 是流式到定稿都不变的节点身份，`<messageId>` 只在定稿后有值；对象选择器每次渲染都是新身份，会破坏 store 的变更比较 |
 | `turnCount` | `snapshot.timeline.turnOrder.length`，外壳自己判断轮次用的就是这个 |
 
 **所有 hook 无条件调用，在任何 early return 之前** —— 违反 Hooks 规则会让 React 抛错、错误边界静默卸载，整个组件消失（这是按钮曾经完全不出现的真实原因）。

@@ -739,7 +739,8 @@ check('client: enabling auto-read does not read the reply already on screen', ()
   // The mark is keyed by session since 0.4.3 (`markKeyFor`), so the gate reads it
   // through `readMarkNow()`; the old `lastRead.current === latestId` form named a
   // variable that no longer exists.
-  assert(/readMarkNow\(\) === latestId/.test(clientSource), 'the persisted mark must gate playback')
+  assert(/const readMark = readMarkNow\(\)/.test(clientSource) && /readMark === latestId/.test(clientSource),
+    'the persisted mark must gate playback')
   assert(/const readMarkNow = \(\) => readStored\(markKeyFor\(session\), ""\)/.test(clientSource),
     'the mark must be read through the per-session key at mount')
   return 'gated on the persisted per-session mark'
@@ -751,6 +752,7 @@ function fakeChatStore(turns) {
     timeline: { turnOrder: turns.map((entry) => entry.turn) },
     legacy: {
       nodes: turns.map((entry) => ({
+        ...(entry.id ? { id: entry.id, key: `key-${entry.id}` } : {}),
         kind: 'assistant-step',
         data: {
           turn: entry.turn,
@@ -762,7 +764,11 @@ function fakeChatStore(turns) {
            * generated is news.
            */
           ...(entry.streaming
-            ? { messageId: entry.messageId, blocks: [{ kind: 'text', text: entry.text }] }
+            ? {
+              // Real streaming nodes carry no messageId yet; the stable node id is all they have.
+              ...(entry.id ? {} : { messageId: entry.messageId }),
+              blocks: [{ kind: 'text', text: entry.text }],
+            }
             : { finalNode: { messageId: entry.messageId, seq: entry.turn, blocks: [{ kind: 'text', text: entry.text }] } }),
         },
       })),
@@ -877,6 +883,35 @@ await (async () => {
     assert(played.length === 1, `expected exactly 1 playback, got ${played.length} (drivers raced)`)
     assert(played[0] === '/gpt-sovits/audio/test.wav', `unexpected clip: ${played[0]}`)
     return '3 drivers mounted, 1 spoke'
+  })
+
+  await check('client: a streaming reply is the latest through its stable node id', async () => {
+    const turns = [
+      { turn: 1, id: 'n1', messageId: 'm1', text: '上一轮回复' },
+      { turn: 2, id: 'n2', messageId: 'm2', text: '这一轮正在生成的回复。', streaming: true },
+    ]
+    const played = await driveAutoRead({ turns, autoReadOnLoad: true })
+    assert(played.length === 1, `expected the streaming reply to be spoken once, got ${played.length}`)
+    return 'streaming node selected by stable id without messageId'
+  })
+
+  await check('client: a queued reply still drives the per-message speaker button', async () => {
+    const player = loadClient({ effects: false, env: fakeWindow() }).exports.__test.player
+    const words = { link: '链接', path: '路径', id: '编号', code: '长代码', codeBlock: '（代码块已省略）' }
+    player.requestClip = async () => '/gpt-sovits/audio/test.wav'
+    player.playClip = () => new Promise(() => {})
+    /*
+     * Auto-read keys its queue by the stable node id, while the action strip only receives
+     * the settled messageId. Both must name the same playback or the speaker icon stays idle.
+     */
+    player.enqueue('assistant-step:2:1', '正在朗读的回复。', words, true, 'm2')
+    await settle()
+    assert(player.currentMessage === 'm2',
+      `the player must expose the settled messageId to the button, got ${player.currentMessage}`)
+    assert(player.playingForMessage('m2') === true, 'playingForMessage must match the settled messageId')
+    assert(player.pendingForMessage('m2') === true, 'pendingForMessage must match the settled messageId')
+    player.stop()
+    return 'stable node id queue + messageId button stay in sync'
   })
 
   await check('client: a growing reply is queued sentence by sentence, never cut off', async () => {
@@ -1659,9 +1694,13 @@ const helpers = [
   'snapshotNodes',
   'isAssistantNode',
   'nodeMessageId',
+  'nodeStableId',
+  'nodeReadId',
   'nodeBlocks',
+  'isFinalNode',
   'selectText',
   'selectLatestMessageId',
+  'selectLatestState',
 ]
 
 check('client: text helpers are present and callable', () => {
@@ -1734,7 +1773,7 @@ check('client: text helpers are present and callable', () => {
     `const ABBREVIATION_PATTERN = ${ABBREVIATION_PATTERN.toString()};`,
   ].join('\n')
   vm.createContext(sandbox)
-  vm.runInContext(`${declarations}\n${source}\nglobalThis.__h = { speakNormalize, cleanForSpeech, splitIntoSentences, splitIntoBlocks, segmentSentence, pauseKindOf, PAUSE_MS, UNIT_WORDS, blocksToText, selectText, selectLatestMessageId }`, sandbox)
+  vm.runInContext(`${declarations}\n${source}\nglobalThis.__h = { speakNormalize, cleanForSpeech, splitIntoSentences, splitIntoBlocks, segmentSentence, pauseKindOf, PAUSE_MS, UNIT_WORDS, blocksToText, selectText, selectLatestMessageId, selectLatestState, nodeReadId }`, sandbox)
   const api = sandbox.__h
 
   // The store shape measured on this install: `snapshot.nodes` is a Map.
@@ -1766,6 +1805,72 @@ check('client: text helpers are present and callable', () => {
   assert(api.selectLatestMessageId(null) === null, 'a null snapshot must yield null')
   const onlyReasoning = { nodes: new Map([['k', { kind: 'assistant-step', data: { finalNode: { messageId: 'r1', blocks: [{ kind: 'reasoning', text: '只有思考' }] } } }]]) }
   assert(api.selectLatestMessageId(onlyReasoning) === null, 'a reasoning-only reply must not be auto-read')
+
+  /*
+   * Real shell shape during streaming: the running assistant node has a stable id/key but
+   * no finalNode (and therefore no messageId). The selector must pick it, not fall back to
+   * the previous settled reply.
+   */
+  const streamingStore = {
+    nodes: new Map([
+      ['k1', { key: 'k1', id: 'assistant-step:1:1', kind: 'assistant-step', visibility: 'visible', anchorSeq: 1, data: { turn: 1, step: 1, status: 'settled', blocks: [{ kind: 'text', text: '上一条回复' }], finalNode: { messageId: 'm1', blocks: [{ kind: 'text', text: '上一条回复' }] } } }],
+      ['u2', { key: 'u2', kind: 'user', visibility: 'visible', anchorSeq: 4, data: { turn: 2 } }],
+      ['k2', { key: 'k2', id: 'assistant-step:2:1', kind: 'assistant-step', visibility: 'visible', anchorSeq: 5, data: { turn: 2, step: 1, status: 'running', blocks: [{ kind: 'text', text: '新回复正在生成' }] } }],
+    ]),
+    order: ['k1', 'u2', 'k2'],
+  }
+  assert(api.selectLatestMessageId(streamingStore) === 'assistant-step:2:1',
+    'a streaming reply must be the newest target through its stable node id')
+  assert(api.selectLatestState(streamingStore).startsWith('assistant-step:2:1|0|'),
+    `streaming state must carry the stable id and no settled id: ${api.selectLatestState(streamingStore)}`)
+  assert(api.selectText(streamingStore, 'assistant-step:2:1') === '新回复正在生成',
+    'the driver must be able to read the streaming text by stable node id')
+  assert(api.selectText(streamingStore, 'm1') === '上一条回复',
+    'settled replies must still be readable by messageId')
+
+  /*
+   * A new turn has started (user message visible) but the assistant has not produced a
+   * text block yet. The previous turn's reply is stale and must not be selected again.
+   */
+  const newTurnNoText = {
+    nodes: new Map([
+      ['k1', { key: 'k1', id: 'assistant-step:1:1', kind: 'assistant-step', visibility: 'visible', anchorSeq: 1, data: { turn: 1, blocks: [{ kind: 'text', text: '上一轮的回复' }], finalNode: { messageId: 'm1', blocks: [{ kind: 'text', text: '上一轮的回复' }] } } }],
+      ['u2', { key: 'u2', kind: 'user', visibility: 'visible', anchorSeq: 4, data: { turn: 2 } }],
+    ]),
+    order: ['k1', 'u2'],
+  }
+  assert(api.selectLatestMessageId(newTurnNoText) === null,
+    'a new turn without assistant text must not fall back to the previous reply')
+  assert(api.selectLatestState(newTurnNoText) === null, 'the stale previous reply must yield no state')
+  const timelineOnlyNewTurn = {
+    nodes: new Map([
+      ['k1', { key: 'k1', id: 'assistant-step:1:1', kind: 'assistant-step', visibility: 'visible', anchorSeq: 1, data: { turn: 1, blocks: [{ kind: 'text', text: '上一轮的回复' }], finalNode: { messageId: 'm1', blocks: [{ kind: 'text', text: '上一轮的回复' }] } } }],
+    ]),
+    timeline: { turnOrder: [1, 2] },
+  }
+  assert(api.selectLatestState(timelineOnlyNewTurn) === null,
+    'a timeline turnOrder that already advanced must silence the previous reply before any new node exists')
+
+  /* snapshot.order must win over Map insertion order, which is not timeline order. */
+  const outOfOrder = {
+    nodes: new Map([
+      ['k-new', { key: 'k-new', id: 'assistant-step:2:1', kind: 'assistant-step', visibility: 'visible', anchorSeq: 9, data: { turn: 2, blocks: [{ kind: 'text', text: '最新' }], finalNode: { messageId: 'm-new', blocks: [{ kind: 'text', text: '最新' }] } } }],
+      ['k-old', { key: 'k-old', id: 'assistant-step:1:1', kind: 'assistant-step', visibility: 'visible', anchorSeq: 1, data: { turn: 1, blocks: [{ kind: 'text', text: '旧的' }], finalNode: { messageId: 'm-old', blocks: [{ kind: 'text', text: '旧的' }] } } }],
+    ]),
+    order: ['k-old', 'k-new'],
+  }
+  assert(api.selectLatestMessageId(outOfOrder) === 'assistant-step:2:1',
+    'snapshot.order must order nodes, not Map insertion order')
+
+  const hiddenNewest = {
+    nodes: new Map([
+      ['v', { key: 'v', id: 'assistant-step:1:1', kind: 'assistant-step', visibility: 'visible', anchorSeq: 1, data: { turn: 1, blocks: [{ kind: 'text', text: '可见回复' }], finalNode: { messageId: 'm-v', blocks: [{ kind: 'text', text: '可见回复' }] } } }],
+      ['h', { key: 'h', id: 'assistant-step:2:1', kind: 'assistant-step', visibility: 'hidden', anchorSeq: 2, data: { turn: 2, blocks: [{ kind: 'text', text: '隐藏回复' }], finalNode: { messageId: 'm-h', blocks: [{ kind: 'text', text: '隐藏回复' }] } } }],
+    ]),
+    order: ['v', 'h'],
+  }
+  assert(api.selectLatestMessageId(hiddenNewest) === 'assistant-step:1:1',
+    'a hidden assistant node must not be selected')
 
 
   const cleaned = api.cleanForSpeech(
