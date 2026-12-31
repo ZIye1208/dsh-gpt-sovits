@@ -306,14 +306,22 @@ def main():
     user saw "cannot connect" halfway through a reply. Three retries over nine
     seconds cover a long sentence while still catching a genuinely dead process.
     """
-    answered = api_answers(base)
-    if not answered:
-        for attempt in range(3):
-            time.sleep(3.0)
-            if api_answers(base):
-                answered = True
-                log(options.log, 'engine answered on retry %d; not clearing it' % (attempt + 1))
-                break
+    # Nothing listening means there is no busy engine that could answer after a
+    # retry, so skip the confirmation probes and spawn immediately. The probes
+    # only exist to avoid killing an engine that is mid-synthesis.
+    occupied = pids_on_port(port)
+    listening = bool(occupied) if os.name == 'nt' else port_open('127.0.0.1', port)
+    if listening:
+        answered = api_answers(base)
+        if not answered:
+            for attempt in range(3):
+                time.sleep(3.0)
+                if api_answers(base):
+                    answered = True
+                    log(options.log, 'engine answered on retry %d; not clearing it' % (attempt + 1))
+                    break
+    else:
+        answered = False
 
     if answered:
         existing = sorted(pids_on_port(port))
@@ -329,7 +337,6 @@ def main():
         else:
             log(options.log, 'cannot adopt cleanly (%d listeners); leaving the engine alone' % len(existing))
     else:
-        occupied = pids_on_port(port)
         if occupied:
             # Something holds the port but does not answer: a half-dead engine
             # from a previous run would block the new one forever.

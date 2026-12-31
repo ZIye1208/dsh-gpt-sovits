@@ -53,6 +53,8 @@ function assert(condition, message) {
 
 const hostPath = path.join(root, 'lib', 'index.js')
 const hostSource = readFileSync(hostPath, 'utf8')
+/** The Python supervisor, checked as text: it runs outside Node entirely. */
+const supervisorSource = readFileSync(path.join(root, 'lib', 'supervisor.py'), 'utf8').replace(/\r\n/g, '\n')
 
 check('host: parses as an ES module', () => {
   // new Function rejects ESM syntax, so parse through the module compiler
@@ -237,6 +239,70 @@ check('host: skips a weight switch when the pair is unchanged', () => {
   return 'switch-on-change only'
 })
 
+check('host: the supervisor confirms an old engine only when a port listener exists', () => {
+  /*
+   * Every cold start used to probe /control four times before spawning, which cost
+   * about 17 seconds even though nothing was listening. With no listener there is no
+   * busy engine to protect, so the probes and their 3 s retries must sit inside the
+   * listening branch.
+   */
+  assert(/occupied = pids_on_port\(port\)/.test(supervisorSource),
+    'the supervisor must learn whether the port has a listener first')
+  assert(/listening = bool\(occupied\) if os\.name == 'nt' else port_open\('127\.0\.0\.1', port\)/.test(supervisorSource),
+    'the listening decision must be local and platform-aware')
+  const at = supervisorSource.indexOf('if listening:')
+  assert(at !== -1, 'the confirmation probes must be gated on a listener')
+  const guarded = supervisorSource.slice(at, supervisorSource.indexOf('else:\n        answered = False', at))
+  assert(/for attempt in range\(3\):/.test(guarded)
+    && /time\.sleep\(3\.0\)/.test(guarded)
+    && /answered = api_answers\(base\)/.test(guarded),
+    'the retry probes must stay inside the listening branch')
+  assert(supervisorSource.includes('if occupied:'),
+    'the dead-port cleanup must still run when an unresponsive listener exists')
+  return 'no listener -> spawn immediately; listener -> confirm as before'
+})
+
+check('host: startup yaml weights prime the active-weight cache', async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { readStartupWeights, primeActiveWeights, normalizeWeightPath } =
+    await import(new URL('../lib/startup-weights.mjs', import.meta.url).href)
+  const dir = mkdtempSync(path.join(tmpdir(), 'dsh-gpt-startup-'))
+  try {
+    const yaml = path.join(dir, 'tts_infer.yaml')
+    writeFileSync(yaml, [
+      'custom:',
+      '  bert_base_path: GPT_SoVITS/pretrained_models/chinese-roberta-wwm-ext-large',
+      '  device: cuda',
+      '  is_half: true',
+      '  t2s_weights_path: "GPT_weights_v2ProPlus/\\u864E\\u514B-e10.ckpt"',
+      '  vits_weights_path: "SoVITS_weights_v2ProPlus/\\u864E\\u514B_e10_s250.pth"',
+      'v2ProPlus:',
+      '  t2s_weights_path: GPT_SoVITS/pretrained_models/s1v3.ckpt',
+      '  vits_weights_path: GPT_SoVITS/pretrained_models/v2Pro/s2Gv2ProPlus.pth',
+      '',
+    ].join('\n'), 'utf8')
+    const startup = readStartupWeights(yaml)
+    assert(startup !== null, 'the custom section must be parsed')
+    assert(startup.gpt === 'GPT_weights_v2ProPlus/虎克-e10.ckpt', `unexpected gpt: ${startup.gpt}`)
+    assert(startup.sovits === 'SoVITS_weights_v2ProPlus/虎克_e10_s250.pth', `unexpected sovits: ${startup.sovits}`)
+    assert(readStartupWeights(path.join(dir, 'missing.yaml')) === null, 'a missing yaml must not prime')
+    assert(normalizeWeightPath('.\\GPT_weights_v2ProPlus/虎克-e10.ckpt') === 'GPT_weights_v2ProPlus/虎克-e10.ckpt',
+      'path spellings must normalize before comparing')
+    const voice = { name: '虎克', gptWeights: 'GPT_weights_v2ProPlus/虎克-e10.ckpt', sovitsWeights: 'SoVITS_weights_v2ProPlus/符玄_e10_s190.pth' }
+    const primed = primeActiveWeights(voice, startup)
+    assert(primed.gpt === voice.gptWeights, 'a matching side must be primed')
+    assert(primed.sovits === undefined, 'a differing side must stay unknown and be re-set')
+    assert(Object.keys(primeActiveWeights({ gptWeights: 'other.ckpt', sovitsWeights: 'other.pth' }, startup)).length === 0,
+      'a different preset must not be primed')
+    assert(/readStartupWeights\(paths\.yaml\)/.test(hostSource) && /primeActiveWeights\(/.test(hostSource),
+      'the start path must prime from the chosen yaml')
+    return 'yaml custom parsed; only matching side primed'
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 check('host: serializes engine operations', () => {
   // api_v2.py runs workers=1 and its weights are global, so an interleaved
   // "set weights" / "synthesize" pair could return the wrong voice.
@@ -353,9 +419,6 @@ const clientPath = path.join(root, 'lib', 'client.js')
  * on the other one — a false failure that says nothing about the code.
  */
 const clientSource = readFileSync(clientPath, 'utf8').replace(/\r\n/g, '\n')
-/** The Python supervisor, checked as text: it runs outside Node entirely. */
-const supervisorSource = readFileSync(path.join(root, 'lib', 'supervisor.py'), 'utf8')
-
 check('client: parses as a script', () => {
   // eslint-disable-next-line no-new-func
   new Function(clientSource)
