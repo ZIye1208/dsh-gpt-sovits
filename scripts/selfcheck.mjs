@@ -303,6 +303,26 @@ check('host: startup yaml weights prime the active-weight cache', async () => {
   }
 })
 
+check('host: engine output is relayed through a pipe with per-line timestamps', () => {
+  /*
+   * The engine prints no timestamps. Without one per line, a 13 s and a 60 s
+   * startup look identical in the captured log and neither can be diagnosed.
+   */
+  assert(/def pump_engine_output\(stream, handle\)/.test(supervisorSource),
+    'the supervisor must relay the engine stream line by line')
+  assert(/threading\.Thread\([\s\S]{0,120}target=pump_engine_output/.test(supervisorSource),
+    'the relay must run on a thread while the engine starts')
+  assert(/stdout=subprocess\.PIPE/.test(supervisorSource),
+    'the engine stdout must be a pipe so lines can be stamped')
+  assert(/PYTHONUNBUFFERED/.test(supervisorSource),
+    'the child must be line-buffered or the stamps bunch up at the end')
+  assert(/time\.strftime\('%Y-%m-%d %H:%M:%S'\)/.test(supervisorSource),
+    'each relayed line must carry a timestamp')
+  assert(/engine_log \+ '\.prev'/.test(supervisorSource),
+    'the previous run must be kept so one fast start cannot erase a slow one')
+  return 'piped relay thread + PYTHONUNBUFFERED + timestamped lines'
+})
+
 check('host: serializes engine operations', () => {
   // api_v2.py runs workers=1 and its weights are global, so an interleaved
   // "set weights" / "synthesize" pair could return the wrong voice.
@@ -476,6 +496,7 @@ function fakeWindow() {
     window: {
       __ModuleLoader__: null,
       localStorage: fakeStorage(),
+      sessionStorage: fakeStorage(),
       setInterval: () => 0,
       clearInterval: () => {},
       Audio: FakeAudio,
@@ -557,7 +578,7 @@ function loadClient(options = {}) {
   // bundle take a ReferenceError path that swallows errors — which is how a
   // check can "pass" while the real browser would behave differently.
   sandbox.window = env.window
-  for (const global of ['fetch', 'Audio', 'localStorage', 'setInterval', 'clearInterval']) {
+  for (const global of ['fetch', 'Audio', 'localStorage', 'sessionStorage', 'setInterval', 'clearInterval', 'setTimeout']) {
     if (env.window[global] !== undefined) sandbox[global] = env.window[global]
   }
   vm.runInContext(clientSource, sandbox)
@@ -2134,7 +2155,43 @@ check('client: the startup greeting is once per session and silent on failure', 
   assert(/payload\.url/.test(clientSource), 'the greeting clip must be played by its URL')
   assert(/diag\("greet-failed"/.test(clientSource), 'a failed greeting must be reported, not thrown')
   assert(/diag\("greet-timeout"/.test(clientSource), 'giving up must be reported too')
+  assert(/function forgetGreetingStarted/.test(clientSource), 'giving up must release the session mark')
   return 'latched, session-gated, polled, played by URL, failure-tolerant'
+})
+
+check('client: a transient greeting fetch error does not end the poll', async () => {
+  /*
+   * Live failure: during one boot the host was briefly unreachable, the fetch threw
+   * "Failed to fetch", and greet() returned. The engine came up a minute later but
+   * nothing asked for the greeting again, so it never played. A network error is just
+   * another "not ready yet" and must keep polling.
+   */
+  const env = fakeWindow()
+  let calls = 0
+  env.window.fetch = async () => {
+    calls += 1
+    if (calls === 1) throw new TypeError('Failed to fetch')
+    if (calls === 2) return { ok: true, json: async () => ({ ok: false, enabled: true, state: 'engine-down' }) }
+    return { ok: true, json: async () => ({ ok: true, enabled: true, state: 'ready', url: '/gpt-sovits/audio/greet.wav', text: '你好，欢迎回来。' }) }
+  }
+  env.window.setTimeout = (fn) => globalThis.setTimeout(fn, 0)
+  const player = loadClient({ effects: false, env }).exports.__test.player
+  player.playClip = async () => {}
+  const text = await player.greet({})
+  assert(calls === 3, `expected 3 requests (fail, wait, ready), got ${calls}`)
+  assert(text === '你好，欢迎回来。', `expected the greeting text, got ${text}`)
+
+  // All attempts exhausted: give up quietly and clear the session mark so a reload retries.
+  const deadEnv = fakeWindow()
+  deadEnv.window.fetch = async () => { throw new TypeError('Failed to fetch') }
+  deadEnv.window.setTimeout = (fn) => globalThis.setTimeout(fn, 0)
+  deadEnv.window.sessionStorage.setItem('gpt-sovits.greeted', '1')
+  const deadPlayer = loadClient({ effects: false, env: deadEnv }).exports.__test.player
+  const dead = await deadPlayer.greet({})
+  assert(dead === null, 'a greeting that never connects must return null')
+  assert(deadEnv.window.sessionStorage.getItem('gpt-sovits.greeted') === null,
+    'giving up must clear the session mark so a reload can ask again')
+  return 'fetch error retried; exhausted greeting releases the session mark'
 })
 
 check('host: the greeting is produced when the engine is idle, never while it works', () => {

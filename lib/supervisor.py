@@ -25,6 +25,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -48,6 +49,36 @@ def log(path, message):
             handle.write(line)
     except OSError:
         pass
+
+
+def pump_engine_output(stream, handle):
+    """
+    Copy the engine's output into the captured log, stamping every line.
+
+    The engine prints no timestamps of its own, so without this a slow startup
+    cannot be told apart from a fast one in the log. Reading through a pipe
+    (rather than redirecting straight to the file) is what makes a per-line
+    timestamp possible; PYTHONUNBUFFERED on the child keeps the lines from
+    arriving in one lump at the end.
+    """
+    try:
+        for line in stream:
+            try:
+                handle.write('[%s] %s' % (time.strftime('%Y-%m-%d %H:%M:%S'), line))
+                handle.flush()
+            except (OSError, ValueError):
+                break
+    except (OSError, ValueError):
+        pass
+    finally:
+        try:
+            stream.close()
+        except OSError:
+            pass
+        try:
+            handle.close()
+        except OSError:
+            pass
 
 
 def port_open(host, port):
@@ -296,6 +327,7 @@ def main():
     previous = read_pid_file(pid_file)
     started_pid = 0
     owned = False
+    output_pump = None
 
     """
     Confirm a non-answer before acting on it.
@@ -364,6 +396,10 @@ def main():
         engine_out = None
         if options.engine_log:
             try:
+                # Keep the previous run: the slow startup may not be the latest one,
+                # and overwriting it would destroy the only evidence of where it stalled.
+                if os.path.exists(options.engine_log):
+                    os.replace(options.engine_log, options.engine_log + '.prev')
                 with open(options.engine_log, 'w', encoding='utf-8', errors='replace') as handle:
                     handle.write('[%s] engine %s\n' % (time.strftime('%Y-%m-%d %H:%M:%S'), ' '.join(command)))
                 engine_out = open(options.engine_log, 'a', encoding='utf-8', errors='replace')
@@ -387,13 +423,26 @@ def main():
         engine_env = dict(os.environ)
         engine_env['PYTHONIOENCODING'] = 'utf-8'
         engine_env['PYTHONUTF8'] = '1'
+        # Line-buffered stdout/stderr so the timestamps below mark when each
+        # line was actually emitted rather than when the buffer flushed.
+        engine_env['PYTHONUNBUFFERED'] = '1'
         try:
-            child = subprocess.Popen(
-                command, cwd=options.engine_root, env=engine_env,
-                stdout=engine_out if engine_out is not None else subprocess.DEVNULL,
-                stderr=subprocess.STDOUT if engine_out is not None else subprocess.DEVNULL,
-                stdin=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
-            )
+            if engine_out is not None:
+                child = subprocess.Popen(
+                    command, cwd=options.engine_root, env=engine_env,
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
+                    text=True, encoding='utf-8', errors='replace',
+                )
+                output_pump = threading.Thread(
+                    target=pump_engine_output, args=(child.stdout, engine_out), daemon=True)
+                output_pump.start()
+            else:
+                child = subprocess.Popen(
+                    command, cwd=options.engine_root, env=engine_env,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
+                )
         except Exception as error:
             log(options.log, 'ERROR spawn failed: %r' % (error,))
             return 1
@@ -420,6 +469,8 @@ def main():
                 % (POLL_TRIES * POLL_SECONDS, started_pid),
             )
             kill_tree(started_pid)
+            if output_pump is not None:
+                output_pump.join(timeout=2.0)
             return 1
 
     # Written on every path, including adoption: the next DSH reads this to find
@@ -438,6 +489,8 @@ def main():
         log(options.log, 'DSH pid %d is already gone; nothing to bind to' % options.adopt_pid)
         if owned and started_pid:
             kill_tree(started_pid)
+        if output_pump is not None:
+            output_pump.join(timeout=2.0)
         return 0
 
     log(options.log, 'watching DSH pid %d every %.1fs' % (options.adopt_pid, WATCH_SECONDS))
@@ -467,6 +520,8 @@ def main():
             os.remove(pid_file)
     except OSError:
         pass
+    if output_pump is not None:
+        output_pump.join(timeout=2.0)
     log(options.log, 'supervisor exit')
     return 0
 
