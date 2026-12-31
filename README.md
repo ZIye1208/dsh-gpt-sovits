@@ -1,6 +1,6 @@
 # dsh-gpt-sovits
 
-[![version](https://img.shields.io/badge/version-v0.5.5-blue)](./CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-v0.5.6-blue)](./CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
 ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20DSH%20desktop-lightgrey)
 
@@ -66,6 +66,7 @@ dsh plugin --profile desktop add github:ZIye1208/dsh-gpt-sovits
 | **0.5.3** | 重开面板接回播放 | 朗读中点 tab 的 × 再打开，原来界面显示空闲、声音还在播。根因是认领判据拿「当前块文本」比整篇、又误用 busy 字段（它只表示正在合成，出声时是 false）。改用 sticky + 实时进度，重开后停止按钮、第 i / m 块与当前块高亮一并恢复 |
 | **0.5.4** | 适配 DSH 0.3.0 | DSH 0.3.0-rc.1 把 Web 路由默认收紧成必须鉴权，而托盘是从 Electron 主进程发起的请求、拿不到渲染进程那份 cookie，于是每次都 401，状态永远卡在「检测中…」。两条路由（`/api`、`/audio`）显式声明 `auth: 'anonymous'`，保留原有的本机校验；`auth` 字段自 0.2.2-rc.2 就有，旧版照跑 |
 | **0.5.5** | 适配 DSH 0.4.0 + Linux 托盘 | DSH 0.4.0-alpha.1 把托盘构造包进 `const createDesktopTray = ...` 工厂，旧的 `if (process.platform === "win32") try {` 锚点会失配。补丁先试旧锚点（0.3.x 原样），否则在 `new DesktopTray({` 的 options 对象里插入 `host: () => hostUrl,`、用删除不显著空白的方式等长抵消，字符串/注释不动、不粘合词或运算符。同时放开平台门，Linux 桌面端的托盘也用同一套右键项 |
+| **0.5.6** | 自动朗读跟对最新回复 + 托盘启动自动识别 | 自动朗读改用流式到定稿都稳定的节点 id，不再在新回复生成时退回上一条；修好节点顺序与旧轮次误选，消息下方喇叭重新跟随朗读状态。托盘启动不再一次性探测：先等 host，再等启动欢迎语就绪，自动切成「已启用」 |
 
 这些改动没有回流上游。若上游恢复维护，这份 diff 可以按版本逐个挑回去。
 
@@ -137,7 +138,7 @@ node scripts/integration.mjs    # 真实引擎集成测试，16 项（需引擎�
 | 最新版 | 仓库首页 → **Code** → Download ZIP |
 | **某个发行版** | **[Releases](https://github.com/ZIye1208/dsh-gpt-sovits/releases) 页** → 选版本 → `Source code (zip)` |
 | 任意历史提交 | `git clone` 后 `git checkout <提交哈希>` |
-| 安装指定版本 | `dsh plugin --profile desktop add github:ZIye1208/dsh-gpt-sovits#v0.5.5` |
+| 安装指定版本 | `dsh plugin --profile desktop add github:ZIye1208/dsh-gpt-sovits#v0.5.6` |
 
 | 版本 | 说明 |
 |---|---|
@@ -165,6 +166,7 @@ node scripts/integration.mjs    # 真实引擎集成测试，16 项（需引擎�
 | `v0.5.3` | **重开面板接回播放**：关掉朗读 tab 再打开，停止按钮、进度与当前块高亮直接恢复 |
 | `v0.5.4` | **适配 DSH 0.3.0-rc.1**：Web 路由显式声明匿名访问，托盘状态恢复；应用内面板本来就不受影响 |
 | `v0.5.5` | **适配 DSH 0.4.0 + Linux 托盘**：补丁兼容 `createDesktopTray` 工厂结构与旧 `try` 块两种产物，等长插入 `host: () => hostUrl`；Linux 桌面端同样显示启停两行 |
+| `v0.5.6` | **自动朗读 + 托盘启动状态**：流式回复按稳定节点 id 识别并正确切换消息喇叭；托盘启动后等待启动欢迎语就绪，自动显示「已启用」 |
 
 版本变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
 

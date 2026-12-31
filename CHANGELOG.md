@@ -6,6 +6,40 @@ All notable changes to this plugin are recorded here. The format follows
 
 ---
 
+## [0.5.6] — 2026-12-31
+
+Fixes auto-read tracking the previous reply and the tray staying on "检测中…" until clicked.
+
+### Fixed
+
+- **Auto-read now follows the reply that is streaming.** DSH's streaming assistant node has no
+  `messageId` yet — it only appears as `finalNode.messageId` after settlement. The selector fell
+  back to the previous settled reply while the new answer grew, and could speak that previous
+  reply when a new turn started. Auto-read now uses the node's stable `id`/`key` across streaming
+  and settlement, skips nodes from a stale turn and hidden nodes, and sorts nodes by
+  `snapshot.order` instead of Map insertion order.
+- **The per-message speaker button follows auto-read again.** Queue items are keyed by the stable
+  node id, while the action strip only knows the settled `messageId`. The player now aliases one
+  to the other, so the speaker turns into the playing/pause state (and old persisted marks are
+  honoured during the upgrade).
+- **The tray no longer starts on "检测中…" until clicked.** `install()` ran before DSH had assigned
+  `hostUrl`, and the one-shot probe returned without retrying. At startup the tray now runs one
+  1-second loop: it first nudges `relabel()` for the host origin, then polls the host's
+  `action=status` and switches to "GPT-SoVITS已启用" when the startup greeting reports
+  `greeting.state === 'ready'`. It does not probe the engine's health and has no timeout; clicking
+  the status row still forces a health probe.
+
+### Tests
+
+- `node scripts/selfcheck.mjs` → 64 passed / 0 failed, including streaming-node identity,
+  stale-turn/hidden-node selection, speaker-button messageId alias, and the greeting-driven tray
+  startup simulation (no health probe, polling stops on ready).
+- `node --check lib/client.js`, `lib/tray-ext.mjs` → pass.
+
+[0.5.6]: https://github.com/ZIye1208/dsh-gpt-sovits/releases/tag/v0.5.6
+
+---
+
 ## [0.5.5] — 2026-12-24
 
 Keeps the tray engine switch on the new desktop shell and adds it on Linux.
