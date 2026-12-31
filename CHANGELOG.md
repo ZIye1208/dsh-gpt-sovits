@@ -6,6 +6,44 @@ All notable changes to this plugin are recorded here. The format follows
 
 ---
 
+## [0.5.7] — 2026-12-31
+
+Cuts the fixed wait before every engine start, removes a duplicate weight load, and keeps the startup greeting alive through transient network errors.
+
+### Fixed
+
+- **A cold start no longer waits out four old-engine probes with nothing listening.**
+  `supervisor.py` checked `/control` once and then retried three times (3 s apart) before
+  spawning, even when no process held the port. Of 232 recorded starts, 224 spent about
+  17 s that way. The probes now run only when the port actually has a listener; an empty
+  port goes straight to spawning (about 15 s saved on every start).
+- **The default voice's weight pair is no longer loaded twice before the greeting.**
+  `api_v2.py` already loads the weights named in `tts_infer.yaml` at boot, while the host
+  kept `activeGpt`/`activeSovits` as `unknown` and re-sent `/set_gpt_weights` and
+  `/set_sovits_weights` before the first synthesis. The host now reads the yaml's `custom`
+  section and primes the cache when the selected preset matches it; a matching side skips
+  the setter call (about 313 MB of reload avoided).
+- **A transient greeting fetch failure no longer silences the greeting.** `greet()` used to
+  return `null` on the first `Failed to fetch`, ending the polling loop for the whole
+  session even after the engine came up. Network errors and unreadable responses are now
+  retried like `engine-down`; only playback errors or 240 exhausted attempts end it, and
+  giving up clears the session mark so a reload can try again.
+
+### Changed
+
+- **Engine output is timestamped line by line for diagnosis.** The supervisor relays the
+  engine's stdout/stderr through a pipe (with `PYTHONUNBUFFERED=1`) and prefixes each line
+  with `[YYYY-MM-DD HH:MM:SS]`, so a slow start can be attributed to import vs. loading
+  each model. The previous run is kept as `engine-output.log.prev`.
+- Selfcheck now covers the listener-gated probes, yaml priming, the timestamp relay and
+  the greeting retry path — **67 checks pass**.
+
+### Notes
+
+- Cold-start import time is dominated by Python/Torch and the system file cache. Measured
+  on this machine after reboot: 49 s import without an exclusion; 14 s after adding the
+  engine directory to Windows Defender exclusions (optional, user-side).
+
 ## [0.5.6] — 2026-12-31
 
 Fixes auto-read tracking the previous reply and the tray staying on "检测中…" until clicked.
